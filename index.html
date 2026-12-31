@@ -96,6 +96,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .item-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:3px}
 .meta-pill,.meta-store{font-size:13px;color:var(--text-muted)}
 .item-right{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-shrink:0}
+.qty-tile{flex:none;width:64px;height:48px;padding:0 2px;margin-right:4px;border:0;border-radius:13px;background:#3b3358;color:#fff;font:700 15px var(--sans);cursor:pointer}
+.qty-tile.days{font-size:12.5px}
+.day-row{display:flex;gap:6px;margin-top:10px}
+.day-btn{flex:1;min-width:0;height:44px;border:0;border-radius:12px;background:var(--tile);box-shadow:var(--sh-in-s);color:var(--text-muted);font:600 14px var(--sans);cursor:pointer}
+.day-btn.on{background:#6f5fb8;color:#fff;box-shadow:none}
 .item-qty{font-size:14px;color:var(--text-muted);font-weight:400}
 .item-price{font:400 19px var(--serif);color:var(--text);font-variant-numeric:lining-nums}
 .empty{text-align:center;padding:3.5rem 1rem;color:var(--text-muted)}
@@ -378,6 +383,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
       <span>★ Favoriten</span>
     </button>
   </div>
+  <div class="day-row" id="addDays" role="group" aria-label="Angebotstage"></div>
   <button class="add-btn" onclick="addItem()">Hinzufügen</button>
 </div>
 
@@ -395,6 +401,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
     <input id="editName" type="text">
     <label>Menge</label>
     <input id="editQty" type="text" inputmode="numeric">
+    <label>Angebotstage</label>
+    <div class="day-row" id="editDays" role="group" aria-label="Angebotstage"></div>
     <label>Preis (€)</label>
     <input id="editPrice" type="text" inputmode="decimal" placeholder="optional">
     <label>Laden</label>
@@ -524,6 +532,12 @@ const SHOP_CATEGORIES = [
 const OVERLAYS = ['modalBg','listsBg','moreBg','settingsBg','storePopupBg','favPopupBg'];
 
 /* ═══ Daten ═══ */
+const DAYS = ['Mo','Di','Mi','Do','Fr','Sa'];
+function cleanDays(d){ return Array.isArray(d) ? [...new Set(d)].filter(n => Number.isInteger(n) && n >= 0 && n < 6).sort((a,b) => a - b) : []; }
+function dayText(d){
+  if(d.length > 2 && d[d.length-1] - d[0] === d.length - 1) return DAYS[d[0]] + '–' + DAYS[d[d.length-1]];
+  return d.map(n => DAYS[n]).join(' ');
+}
 function loadData(){
   try{ const raw = localStorage.getItem(STORAGE_KEY); if(raw){ const d = JSON.parse(raw); if(d && d.lists && d.lists.length) return d; } }catch(e){}
   try{ const old = localStorage.getItem('mylist_v6'); if(old) return {lists:[{id:'default',name:'Einkauf',items:JSON.parse(old)||[],budget:null}]}; }catch(e){}
@@ -540,7 +554,7 @@ function normalize(d){
       const q = parseInt(i.qty); i.qty = q > 0 ? q : 1;
       if(i.id == null) i.id = Date.now() + Math.random();
       i.price = (i.price == null || isNaN(i.price)) ? null : Number(i.price);
-      i.prio = i.prio || 0; i.done = !!i.done; i.store = i.store || '';
+      i.days = cleanDays(i.days); i.prio = i.prio || 0; i.done = !!i.done; i.store = i.store || '';
       return i;
     });
   });
@@ -658,6 +672,41 @@ function toggleSearch(){
   else { $('searchInp').value = ''; render(); }
 }
 
+/* ═══ Angebotstage ═══ */
+function setDays(boxId, days){
+  const box = document.getElementById(boxId);
+  box.replaceChildren(...DAYS.map((t, n) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = t; b.dataset.day = n;
+    b.className = 'day-btn' + (days.includes(n) ? ' on' : '');
+    b.setAttribute('aria-pressed', days.includes(n));
+    b.onpointerdown = e => e.preventDefault();
+    b.onclick = () => b.setAttribute('aria-pressed', b.classList.toggle('on'));
+    return b;
+  }));
+}
+const getDays = boxId => [...document.querySelectorAll('#' + boxId + ' .day-btn.on')].map(b => Number(b.dataset.day));
+setDays('addDays', []);
+const showDays = new Set();
+function qtyTile(it){
+  const b = document.createElement('button'); b.type = 'button';
+  const paint = () => {
+    const days = showDays.has(it.id) && it.days && it.days.length;
+    b.className = 'qty-tile' + (days ? ' days' : '');
+    b.textContent = days ? dayText(it.days) : (it.qty || 1) + '×';
+    b.setAttribute('aria-label', (it.qty || 1) + ' Stück, antippen für Wochentage');
+  };
+  ['pointerdown','pointermove','pointerup'].forEach(ev => b.addEventListener(ev, e => e.stopPropagation()));
+  b.addEventListener('click', e => {
+    e.stopPropagation();
+    if(!it.days || !it.days.length){ openEdit(it.id); return; }
+    showDays.has(it.id) ? showDays.delete(it.id) : showDays.add(it.id);
+    paint();
+  });
+  paint();
+  return b;
+}
+
 /* ═══ Menge / Preis / Laden ═══ */
 const getQty = () => { const n = parseInt($('qtyVal').value); return (isNaN(n) || n < 1) ? 1 : n; };
 const setQty = n => { $('qtyVal').value = String(Math.max(1, n)); };
@@ -740,18 +789,21 @@ function addItem(){
   const m = raw.match(/^(\d+)\s*[x×]\s+(.+)$/i);
   if(m){ qty = parseInt(m[1]); name = cap(m[2].trim()); }
   const price = getPrice();
+  const days = getDays('addDays');
   const dup = items.find(i => !i.done && i.name.toLowerCase() === name.toLowerCase() && (i.store||'') === selectedStore);
   if(dup){
     dup.qty = (parseInt(dup.qty) || 1) + qty;
     if(price != null) dup.price = price;
+    if(days.length) dup.days = days;
     lastAddedId = dup.id;
   }else{
     const id = Date.now() + Math.random();
-    items.unshift({id, name, qty, unit:'', prio:0, note:'', done:false, store:selectedStore, price});
+    items.unshift({id, name, qty, unit:'', prio:0, note:'', done:false, store:selectedStore, price, days});
     lastAddedId = id;
   }
   saveData(); render();
   inp.value = ''; setQty(1); $('priceInp').value = '';
+  setDays('addDays', []);
   updateFavBtnState(); renderSugg();
   addedCount++; $('panelCount').textContent = addedCount + ' hinzugefügt';
   showToast(name + (selectedStore ? ' · ' + selectedStore : '') + ' hinzugefügt');
@@ -821,10 +873,8 @@ function makeItem(it){
   const main = document.createElement('div'); main.className = 'item-main';
   main.appendChild(span('item-name', it.name));
   const right = document.createElement('div'); right.className = 'item-right';
-  const qtyStr = (it.qty && it.qty != 1) ? it.qty + (it.unit ? ' ' + it.unit : '') + '×' : (it.unit || '');
-  if(qtyStr) right.appendChild(span('item-qty', qtyStr));
   if(it.price != null) right.appendChild(span('item-price', fmtPrice(it.price * (it.qty || 1))));
-  d.append(main, right);
+  d.append(qtyTile(it), main, right);
 
   let timer = 0, sx = 0, sy = 0, longFired = false, swiped = false;
   d.addEventListener('pointerdown', e => {
@@ -954,6 +1004,7 @@ function openEdit(id){
   editId = id;
   $('editName').value = it.name;
   $('editQty').value = it.qty;
+  setDays('editDays', it.days || []);
   $('editPrice').value = it.price != null ? String(it.price).replace('.',',') : '';
   $('editPrio').value = String(it.prio || 0);
   const se = $('editStore');
@@ -976,6 +1027,7 @@ function saveEdit(){
   const pv = $('editPrice').value.trim().replace(',','.');
   const pn = parseFloat(pv);
   it.price = (pv === '' || isNaN(pn)) ? null : Math.round(pn * 100) / 100;
+  it.days = getDays('editDays');
   it.prio = parseInt($('editPrio').value) || 0;
   it.store = $('editStore').value;
   saveData(); closeModal(); render();
@@ -992,7 +1044,7 @@ function shareList(){
   let text = '🛒 ' + getActiveList().name + '\n\n';
   if(open.length){
     text += 'Offen:\n';
-    open.forEach(i => { text += '☐ ' + i.name + (i.qty && i.qty != 1 ? ' (' + i.qty + (i.unit ? ' ' + i.unit : '') + '×)' : '') + (i.store ? ' @ ' + i.store : '') + '\n'; });
+    open.forEach(i => { text += '☐ ' + i.name + (i.qty && i.qty != 1 ? ' (' + i.qty + (i.unit ? ' ' + i.unit : '') + '×)' : '') + (i.store ? ' @ ' + i.store : '') + (i.days && i.days.length ? ' [' + dayText(i.days) + ']' : '') + '\n'; });
   }
   if(done.length){ text += '\nErledigt:\n'; done.forEach(i => { text += '☑ ' + i.name + '\n'; }); }
   if(navigator.share) navigator.share({title:getActiveList().name, text}).catch(() => {});
